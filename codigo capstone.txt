@@ -1,0 +1,585 @@
+library(tidyverse)
+install.packages("readxl")
+library(readxl)
+library(dplyr)
+install.packages("janitor")
+library(janitor)     
+install.packages("ggplot2")
+library(ggplot2)
+install.packages("zoo")
+library(zoo)   # para calcular medias móviles
+library(lubridate)
+
+
+# Cargar datos
+ruta <- "C:\\Users\\Albasur\\Downloads\\Coffee Shop Sales.xlsx"
+
+
+# Leer la primera hoja
+coffee <- read_excel(ruta, sheet = 1)
+
+
+# Vista rápida de los datos
+head(coffee)
+glimpse(coffee)
+str(coffee$transaction_time)
+class(coffee$transaction_time)
+
+# Forzar conversión de fecha y calcular ventas
+coffee <- coffee %>%
+  mutate(
+    transaction_date = as.Date(transaction_date),   # ya es fecha
+    # transaction_time ya está en POSIXct, no necesitas convertirlo
+    sales = transaction_qty * unit_price
+  )
+
+
+
+
+# ============================
+# 1. Ventas diarias
+# ============================
+
+#CREAR COLUMNA VENTAS
+ventas_diarias <- coffee %>%
+  group_by(transaction_date) %>%
+  summarise(total_sales = sum(sales, na.rm = TRUE)) %>%
+  arrange(transaction_date)
+
+# Calcular promedio móvil de 7 días
+ventas_diarias <- ventas_diarias %>%
+  mutate(ma7 = zoo::rollmean(total_sales, k = 7, fill = NA, align = "right"))
+
+# Gráfico de ventas diarias con tendencia suavizada
+ggplot(ventas_diarias, aes(x = transaction_date)) +
+  geom_line(aes(y = total_sales), color = "brown", linewidth = 0.8) +
+  geom_line(aes(y = ma7), color = "blue", linewidth = 1.2, na.rm = TRUE) +
+  labs(title = "Ventas diarias de café con promedio móvil (7 días)",
+       x = "Fecha", y = "Ventas",
+       caption = "Marrón = ventas diarias | Azul = tendencia suavizada") +
+  theme_minimal()
+
+
+# ============================
+# 2. Top 10 productos más vendidos
+# ============================
+top_productos <- coffee %>%
+  group_by(product_detail) %>%
+  summarise(total_sales = sum(sales, na.rm = TRUE)) %>%
+  arrange(desc(total_sales)) %>%
+  slice_head(n = 10)
+
+ggplot(top_productos, aes(x = reorder(product_detail, total_sales), y = total_sales)) +
+  geom_col(fill = "darkgreen") +
+  coord_flip() +
+  labs(title = "Top 10 productos más vendidos",
+       x = "Producto", y = "Ventas") +
+  theme_minimal()
+
+
+# ============================
+# 3. Ventas por tienda
+# ============================
+top_tiendas <- coffee %>%
+  group_by(store_location) %>%
+  summarise(total_sales = sum(sales, na.rm = TRUE)) %>%
+  arrange(desc(total_sales))
+
+ggplot(top_tiendas, aes(x = reorder(store_location, total_sales), y = total_sales)) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(title = "Ventas por tienda",
+       x = "Ubicación de la tienda", y = "Ventas") +
+  theme_minimal()
+
+
+# ===========================================================
+# ============ ESTADISTICA DESCRIPTIVA ====================== 
+# ===========================================================
+
+install.packages("moments")
+library(moments)
+
+# 1. MEDIDAS DE TENDENCIA CENTRAL ===================
+
+##  MEDIA ###
+## Media de ventas → el valor promedio de cada transacción.
+
+media_ventas <- mean(coffee$sales, na.rn = TRUE)
+cat("Media de ventas: ", round(media_ventas, 2), "\n")
+
+#  MEDIANA ###
+## Mediana de ventas → el valor central, menos sensible a outliers.
+
+mediana_ventas <- median(coffee$sales, na.rn = TRUE)
+cat("Mediana de ventas: ", round(mediana_ventas, 2), "\n")
+
+
+### NOTA: si la media es mayor que la mediana, significa que hay transacciones con ventas muy altas que “empujan” el promedio hacia arriba.
+
+
+#  MODA ###
+## Moda de producto → el producto más frecuente en las transacciones.
+
+moda_producto <- coffee %>%
+  count(product_detail) %>%
+  arrange(desc(n)) %>%
+  slice (1) %>%
+  pull(product_detail)
+
+cat("Producto más vendido (moda): ", moda_producto, "\n\n")
+
+### NOTA: Es el producto más vendido en número de transacciones (no en monto).
+
+
+# 2. MEDIDAS DE DISPERSIÓN ===================
+
+#  RANGO ###
+## Mínimo y máximo de ventas por transacción.
+
+rango_ventas <- range (coffee$sales, na.rm = TRUE)
+
+cat("Rango de ventas: [", round(rango_ventas[1], 2), ", ", round(rango_ventas[2], 2), "]\n")
+
+### NOTA: Mostrará desde la venta mínima (probablemente 1 café pequeño) hasta la máxima (ventas grandes o múltiples ítems).
+
+
+#  VARIANZA Y DESVIACIÓN ESTANDAR ###
+## VAR y DESV: Qué tanto se dispersan las ventas respecto a la media.
+
+varianza_ventas <- var(coffee$sales, na.rm = TRUE)
+cat("Varianza de ventas: ", round(varianza_ventas, 2), "\n")
+
+
+desviacion_ventas <- sd(coffee$sales, na.rm = TRUE)
+cat("Desviación estándar de ventas: ", round(desviacion_ventas, 2), "\n\n")
+
+
+
+#### CONCLUSIÓN GENERAL:
+# La mayoria de clientes gasta alrededor de 3.75 USD por transacción, auque algunos tickets muy altos elean el promedio a 4.69 USD. Esto genra 
+# una alta variabilidad en ventas, con compras que van desdemenos de 1USD ahasta 360 USD.
+
+
+
+# 3. MEDIDAS DE FORMA ===================
+
+#  ASIMETRIA VENTAS ###
+## Muestra si la distribución está sesgada a la derecha (ventas altas poco frecuentes) o a la izquierda.
+
+asimetria_ventas <- moments:: skewness(coffee$sales, na.rm = TRUE)
+cat("Asimetria de ventas: ", round(asimetria_ventas, 2), "\n\n")
+
+## NOTA:
+# - Una asimetría de 0 indica una distribución perfectamente simétrica.
+# - Valores entre -1 y 1 suelen considerarse aceptablemente simétricos.
+# - Un valor de 41.75 es extremadamente alto, lo que significa que la distribución de ventas está muy sesgada a la derecha.
+#=== CONCLUSIÓN:
+# - La mayoría de las transacciones son de bajo valor (ventas pequeñas).
+# - Existen pocos casos de ventas muy grandes que arrastran la cola de la distribución hacia la derecha.
+# - Esto coincide con lo visto en la media > mediana y un rango que llega hasta 360.
+
+
+#  CUSTOSIS VENTAS ###
+## Muestra si la distribución es más “picuda” (muchos valores concentrados) o más plana.
+
+curtosis_ventas <- moments:: kurtosis(coffee$sales, na.rm = TRUE)
+cat("Curtosis de ventas: ", round(curtosis_ventas, 2), "\n\n")
+
+## NOTA:
+# - Una curtosis de 3 corresponde a una distribución normal (mesocúrtica).
+# - Valores mucho mayores a 3 indican una distribución leptocúrtica: con colas muy pesadas y presencia de outliers extremos.
+# - Un valor de 3362.64 es descomunalmente alto → significa que tu distribución de ventas tiene muchísimos valores concentrados en torno a la parte baja (ventas pequeñas) y unos pocos valores extremadamente altos (ventas atípicas).
+#==== CONCLUSIÓN:
+# - La mayoría de clientes compra tickets pequeños.
+# - Pero hay outliers de ventas muy grandes (ej. compras corporativas, pedidos masivos) que distorsionan la distribución.
+
+
+# CONCLUSIÓN GENRAL: 
+# "La distribución de ventas está fuertemente sesgada: la mayoría de clientes gasta poco, pero existen transacciones excepcionales de gran valor que generan
+#  colas muy largas en la distribución. Esto provoca que la media se vea inflada y que la mediana sea una mejor medida de del gasto tipico"
+
+
+# 4
+#####################################
+########## VISUALIZACIONES #########
+
+## HISTOGRAMA DE VENTAS
+
+ggplot(coffee, aes(x=sales)) +
+  geom_histogram(binwidth = 1, fill = "orange", color = "black") +
+  labs(title = "Distribución de ventas por transacción",
+       x = "Ventas", y = "Frecuiencia") +
+  theme_minimal()
+
+
+### BOXPLOT DE VENTAS POR TIENDAS
+
+ggplot(coffee, aes(x = store_location, y = sales)) +
+  geom_boxplot(fill = "lightblue") +
+  labs(title =  "Distribución de ventas por tienda",
+       x = "Tiemda", y = "Ventas") +
+  theme_minimal()
+
+### GRAFICA DE BARRRAS DE FRECUENCIA DE PRODUCTOS
+
+coffee %>%
+  count(product_detail) %>%
+  top_n(10,n) %>%
+  ggplot(aes(x = reorder(product_detail, n), y=n)) +
+  geom_col(fill = "darkred") + 
+  coord_flip () +
+  labs ( title = "Frecuencia de productos más vendidos",
+         x = "Producto", y = "Frecuencia") +
+  theme_minimal()
+
+
+
+
+# ==============================================
+# Modelo predictivo: Regresión lineal múltiple
+# ==============================================
+
+# Asegurar que las variables categóricas sean factores
+coffee <- coffee %>%
+  mutate(
+    product_category = as.factor(product_category),
+    store_location = as.factor(store_location)
+  )
+
+# Modelo de regresión
+modelo_rlm <- lm(sales ~ unit_price + transaction_qty + product_category + store_location, data = coffee)
+
+# Resumen del modelo
+summary(modelo_rlm)
+
+# install.packages("broom")
+install.packages("broom")
+
+library(broom)
+install.packages("dplyr")
+
+library(dplyr)
+
+# Graficar coeficientes del modelo
+
+coef_df <- tidy(modelo_rlm, conf.int = TRUE)
+
+
+coef_df <- coef_df %>% filter(term != "(Intercept)")
+
+# Graficar con ggplot2
+ggplot(coef_df, aes(x = estimate, y = reorder(term, estimate))) +
+  geom_point(color = "steelblue", size = 3) +
+  geom_errorbarh(aes(xmin = conf.low, xmax = conf.high), height = 0.2, color = "gray40") +
+  labs(
+    title = "Efecto de las variables sobre las ventas por transacción",
+    x = "Impacto estimado en las ventas (USD)",
+    y = "Variables"
+  ) +
+  theme_minimal()
+
+# ============================
+# Preparación de la serie de tiempo
+# ============================
+
+# Asegurar que las fechas estén ordenadas
+ventas_diarias <- ventas_diarias %>% arrange(transaction_date)
+
+# Crear objeto de serie temporal (frecuencia diaria)
+ts_ventas <- ts(ventas_diarias$total_sales, frequency = 7)  # frecuencia semanal
+
+
+# Instalar librería si no la tienes
+install.packages("forecast")
+library(forecast)
+
+# Ajustar modelo ARIMA automáticamente
+modelo_arima <- auto.arima(ts_ventas)
+
+# Resumen del modelo
+summary(modelo_arima)
+
+# Pronóstico para los próximos 30 días
+forecast_ventas <- forecast(modelo_arima, h = 30)
+
+# Visualizar
+autoplot(forecast_ventas) +
+  labs(title = "Pronóstico de ventas diarias (ARIMA)",
+       x = "Tiempo", y = "Ventas")
+
+# - RMSE = 343.4 → en promedio, el error de predicción es de ±343 unidades.
+# MAE = 244.3 → error absoluto promedio.
+# MAPE = 6.83% → el modelo se equivoca en promedio un 6.8% respecto al valor real → bastante aceptable en series de ventas.
+# ME ≈ -3.1 → error medio cercano a cero → el modelo no está sesgado.
+# ACF1 ≈ -0.01 → los residuos no muestran autocorrelación → buen ajuste
+
+#### Conclusión:
+# El modelo captura bien la estacionalidad semanal (periodo 7).
+# Tiene un buen nivel de precisión (MAPE < 10%), lo que lo hace útil para pronósticos de ventas.
+# La serie muestra una tendencia positiva (drift ≈ 18.7 unidades por día/periodo).
+# Los residuos parecen aleatorios, lo que indica que el modelo está bien especificado.
+### REsumen:
+#“El modelo ARIMA(1,1,1)(1,0,2)[7] con drift logró capturar la estacionalidad semanal y la tendencia positiva 
+#de las ventas. Con un MAPE de 6.8%, el modelo presenta un nivel de error aceptable para fines de pronóstico, lo que 
+#lo convierte en una herramienta confiable para la planificación comercial.”
+
+# ============================
+# Crear variables externas ficticias
+# ============================
+
+set.seed(123)  # reproducibilidad
+
+# Simular clima (lluvia aleatoria)
+ventas_diarias$rainy_day <- sample(c(0,1), size = nrow(ventas_diarias), replace = TRUE, prob = c(0.7, 0.3))
+
+# Simular días especiales (1 por semana)
+ventas_diarias$special_day <- rep(c(0,0,0,0,0,0,1), length.out = nrow(ventas_diarias))
+
+# Simular precio promedio diario (entre 2 y 6 USD)
+ventas_diarias$avg_unit_price <- runif(nrow(ventas_diarias), min = 2, max = 6)
+
+
+
+# =====================================
+# Modelo SARIMAX con variables externas
+# ====================================
+
+library(forecast)
+
+# Crear serie temporal
+ts_ventas <- ts(ventas_diarias$total_sales, frequency = 7)
+
+# Variables externas
+xreg_vars <- ventas_diarias[, c("rainy_day", "special_day", "avg_unit_price")]
+
+################### Ajustar modelo SARIMAX
+####################modelo_sarimax <- auto.arima(ts_ventas, xreg = xreg_vars)
+
+
+# Asegurarse de que todas las columnas sean numéricas
+xreg_vars <- ventas_diarias[, c("rainy_day", "special_day", "avg_unit_price")]
+
+# Convertir a matriz numérica
+xreg_matrix <- as.matrix(xreg_vars)
+
+# Ajustar modelo SARIMAX con matriz numérica
+modelo_sarimax <- auto.arima(ts_ventas, xreg = xreg_matrix)
+
+# Comprobación de corrección
+str(xreg_matrix)
+
+### Ajustar modelo SARIMAX
+
+modelo_sarimax <- auto.arima(ts_ventas, xreg = xreg_matrix)
+
+# Resumen del modelo
+summary(modelo_sarimax)
+
+# Pronóstico con variables externas (simuladas para 30 días)
+future_xreg <- data.frame(
+  rainy_day = sample(c(0,1), 30, replace = TRUE, prob = c(0.7, 0.3)),
+  special_day = rep(c(0,0,0,0,0,0,1), length.out = 30),
+  avg_unit_price = runif(30, min = 2, max = 6)
+)
+
+
+# Convertir a matriz numérica
+future_xreg_matrix <- as.matrix(future_xreg)
+
+# Usar en el pronóstico
+forecast_sarimax <- forecast(modelo_sarimax, xreg = future_xreg_matrix, h = 30)
+
+str(future_xreg_matrix)
+
+# Visualizar
+autoplot(forecast_sarimax) +
+  labs(title = "Pronóstico SARIMAX con variables externas",
+       x = "Tiempo", y = "Ventas")
+
+######combinació
+
+library(forecast)
+library(ggplot2)
+
+# Pronóstico a 30 días con ARIMA
+forecast_arima <- forecast(modelo_arima, h = 30)
+
+
+
+# Crear matriz de variables externas futuras
+# Aquí debes poner los valores que esperas para cada variable en los próximos 30 días
+
+xreg_future <- data.frame(
+  rainy_day = rep(0, 30),        # Ejemplo: asumimos que no llueve en esos 30 días
+  special_day = c(0,0,1, rep(0,27)), # Ejemplo: un día especial en el tercer día
+  avg_unit_price = rep(mean(xreg_matrix[,"avg_unit_price"]), 30) # Usar el promedio histórico como proxy
+)
+
+# Convertir a matriz (igual que xreg_matrix)
+xreg_future <- as.matrix(xreg_future)
+
+# Verificar estructura
+str(xreg_future)
+
+
+
+forecast_sarimax <- forecast(modelo_sarimax, xreg = xreg_future, h = 30)
+
+autoplot(forecast_sarimax) +
+  labs(
+    title = "Pronóstico SARIMAX con variables externas",
+    x = "Tiempo",
+    y = "Ventas"
+  ) +
+  theme_minimal()
+
+
+# ARIMA
+df_arima <- data.frame(
+  Fecha = time(forecast_arima$mean),
+  Pronostico = as.numeric(forecast_arima$mean),
+  Modelo = "ARIMA"
+)
+
+# SARIMAX
+df_sarimax <- data.frame(
+  Fecha = time(forecast_sarimax$mean),
+  Pronostico = as.numeric(forecast_sarimax$mean),
+  Modelo = "SARIMAX"
+)
+
+
+
+# Asegurar que Fecha sea numérica o Date
+df_arima$Fecha <- as.numeric(df_arima$Fecha)
+df_sarimax$Fecha <- as.numeric(df_sarimax$Fecha)
+
+# Ahora sí puedes unir
+df_comparacion <- rbind(df_arima, df_sarimax)
+
+# Supongamos que tu serie empieza el 1 de enero de 2023
+fecha_inicio <- as.Date("2023-01-01")
+
+# Última fecha observada
+ultima_fecha <- fecha_inicio + (length(ts_ventas) - 1)
+
+# Fechas futuras para el horizonte de pronóstico
+fechas_arima <- seq(from = ultima_fecha + 1, by = "day", length.out = nrow(df_arima))
+fechas_sarimax <- seq(from = ultima_fecha + 1, by = "day", length.out = nrow(df_sarimax))
+
+# Reemplazar en los data frames
+df_arima$Fecha <- fechas_arima
+df_sarimax$Fecha <- fechas_sarimax
+
+# Unir
+df_comparacion <- rbind(df_arima, df_sarimax)
+
+
+
+ggplot(df_comparacion, aes(x = Fecha, y = Pronostico, color = Modelo)) +
+  geom_line(size = 1.2) +
+  labs(
+    title = "Comparación de pronósticos: ARIMA vs SARIMAX",
+    x = "Tiempo",
+    y = "Ventas pronosticadas"
+  ) +
+  theme_minimal() +
+  scale_color_manual(values = c("ARIMA" = "steelblue", "SARIMAX" = "darkred"))
+
+
+##################################
+## ELASTICIDAD PRECIO -  DEMANDA 
+##################################
+
+# ============================
+# Agregar datos por día
+# ============================
+
+elasticidad_diaria <- coffee %>%
+  group_by(transaction_date) %>%
+  summarise(
+    avg_unit_price = mean(unit_price),
+    total_qty = sum(transaction_qty)
+  ) %>%
+  arrange(transaction_date)
+
+
+# ============================
+# Modelo log-log para elasticidad
+# ============================
+
+# Transformar a logaritmos
+elasticidad_diaria <- elasticidad_diaria %>%
+  mutate(
+    log_price = log(avg_unit_price),
+    log_qty = log(total_qty)
+  )
+
+# Modelo de elasticidad
+modelo_elasticidad <- lm(log_qty ~ log_price, data = elasticidad_diaria)
+
+# Resumen
+summary(modelo_elasticidad)
+
+
+
+## VISUALIZACIÓN
+
+library(ggplot2)
+
+ggplot(elasticidad_diaria, aes(x = log_price, y = log_qty)) +
+  geom_point(color = "steelblue", alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, color = "darkred") +
+  labs(
+    title = "Relación log-log entre precio promedio y cantidad vendida",
+    x = "Logaritmo del precio promedio diario",
+    y = "Logaritmo de la cantidad vendida diaria"
+  ) +
+  theme_minimal()
+
+
+
+### MODELO COMPLETO  CON MAS VARIABLES
+
+# PREPARACIÓN
+# Agregar día de la semana
+elasticidad_diaria <- elasticidad_diaria %>%
+  mutate(
+    day_of_week = weekdays(transaction_date),
+    rainy_day = sample(c(0,1), n(), replace = TRUE, prob = c(0.7, 0.3)),
+    special_day = rep(c(0,0,0,0,0,0,1), length.out = n())
+  )
+
+
+# MODELO MULTIPLE
+
+# Convertir día de la semana a factor
+elasticidad_diaria$day_of_week <- as.factor(elasticidad_diaria$day_of_week)
+
+# Modelo con más variables
+modelo_completo <- lm(log_qty ~ log_price + rainy_day + special_day + day_of_week, data = elasticidad_diaria)
+
+# Resumen
+summary(modelo_completo)
+
+
+
+
+install.packages("randomForest")
+library(randomForest)
+
+# Preparar datos
+elasticidad_diaria$day_of_week <- as.factor(elasticidad_diaria$day_of_week)
+
+# Modelo Random Forest
+modelo_rf <- randomForest(
+  total_qty ~ avg_unit_price + rainy_day + special_day + day_of_week,
+  data = elasticidad_diaria,
+  ntree = 500,
+  importance = TRUE
+)
+
+# Ver importancia de variables
+importance(modelo_rf)
+varImpPlot(modelo_rf)
